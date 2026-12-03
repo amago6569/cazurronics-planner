@@ -11,7 +11,7 @@
 // plan paga búsquedas. PLANES_CON_GOOGLE=1 en Vercel vuelve al modo con búsqueda.
 import { extraerJSON, ErrorIA } from './gemini';
 import { llamarIA } from './ia';
-import { sinRomper } from './almacen';
+import { enSegundoPlano, sinRomper } from './almacen';
 import { REGLA_DATOS, textoParaPrompt } from './blindaje';
 import { presupuestoAPriceLevel, ajustarAlPresupuesto, obtenerLocalidad, obtenerPrevisionTiempo, enriquecerParada, haversineKm, TIPOS_CON_FICHA_OBLIGATORIA, TIPOS_EVENTO } from './planUtils';
 import { eventosDelDia, eventosParaPrompt, barridoAMedida, unirEventos } from './eventos';
@@ -30,6 +30,35 @@ import { avisoSinIA, cocinaPedida, huecosPedidos, montarSinIA } from './planSinI
 export const esFalloIA = (e) => e instanceof ErrorIA || e instanceof SyntaxError || e?.name === 'TimeoutError';
 // La IA tiene hasta el segundo 42: así, si no contesta, al plan sin IA aún le quedan ~15 s para comprobar los sitios
 const MS_IA_MAX = 42000;
+
+// ---------- Velocidad: la búsqueda de eventos del momento solo frena el plan cuando hace falta ----------
+// Medido el 3-12-2026 (20 casos): los planes que esperaban a barridoAMedida (una búsqueda en Google con IA, 5-22 s)
+// tardaban de 11 a 23 s; los demás, 3-5 s. Ahora la búsqueda arranca igual, pero el plan solo la espera entera si la
+// persona pide un evento con nombre («un partido de baloncesto», «una charla») y la agenda guardada no lo trae.
+// En el resto («algo a cubierto», «qué hay hoy», «una ruta») sale con la agenda guardada tras MS de cortesía y la
+// búsqueda sigue por detrás: deja su caché de 6 h y suma lo que encuentre a la agenda del día.
+// Red de seguridad: si el plan sale vacío sin ella, se espera y se monta otra vez con lo encontrado.
+// PLANES_MS_BUSCAR en Vercel cambia la espera corta (28000 = esperar siempre, como antes).
+const msEsperaBusqueda = () => {
+  const crudo = String(process.env.PLANES_MS_BUSCAR ?? '').trim();
+  const n = Number(crudo);
+  return crudo !== '' && Number.isFinite(n) && n >= 0 ? n : 1200;
+};
+const MS_BUSQUEDA_ENTERA = 28000; // 22 s de búsqueda + 5 s de comprobar las fuentes (lib/eventos.js)
+// La promesa, o undefined si no llega en ese plazo
+export function conPlazo(promesa, ms) {
+  let reloj;
+  return Promise.race([promesa, new Promise((r) => { reloj = setTimeout(() => r(undefined), Math.max(0, ms)); })]).finally(() => clearTimeout(reloj));
+}
+// Cosas que pasan un día y a una hora: si se piden y no están en la agenda, hay que buscarlas antes de montar el plan
+const PIDE_EVENTO = /\b(?:charlas?|conferencias?|coloquios?|ponencias?|presentacion(?:es)?|recital(?:es)?|cuentacuentos|talleres|taller|partidos?|futbol|baloncesto|balonmano|carreras?|maraton|trail|torneos?|conciertos?|festival(?:es)?|ferias?|mercadillos?|mercados?|rastro|fiestas?|verbenas?|romerias?|teatro|monologos?|espectaculos?|magia|circo|titeres|cine|peliculas?|exposicion(?:es)?|jornadas?|catas?|procesion(?:es)?|cabalgata|magosto)\b/g;
+export function hayQueEsperarBusqueda(apetece, agenda = []) {
+  const pedidas = [...new Set(sinTildes(apetece).match(PIDE_EVENTO) || [])];
+  if (!pedidas.length) return false;
+  const textos = agenda.map((e) => ` ${sinTildes(`${e?.titulo || ''} ${e?.categoria || ''}`)} `);
+  // «conciertos» → «concier»: vale singular, plural y derivados
+  return !pedidas.every((p) => { const re = new RegExp(`\\b${p.slice(0, Math.max(4, p.length - 2))}`); return textos.some((t) => re.test(t)); });
+}
 
 // Solo León capital y provincia. Se mira ANTES de la IA y de Google: un plan de fuera no gasta nada.
 export function fueraDeLeon({ lat, lon, texto }) {
@@ -340,7 +369,13 @@ export async function montarPlan(peticionOriginal, opciones = {}) {
 }
 
 async function montarEnZona(peticion, opciones, inicio, msIA) {
-  const primero = await intentoPlan(peticion, { ...opciones, inicio });
+  const busqueda = {}; // la búsqueda de eventos del momento: la lanza el primer intento y la comparten los siguientes
+  let primero = await intentoPlan(peticion, { ...opciones, inicio, busqueda });
+  // Vacío sin haber esperado a la búsqueda: ahora sí se espera y, si trae algo, se monta otra vez (una llamada más a la IA)
+  if (!primero.exito && primero.vacio && busqueda.promesa && !busqueda.llego && inicio + msIA - Date.now() >= MS_MINIMO_AMPLIAR + 8000) {
+    const hallados = await conPlazo(busqueda.promesa, Math.min(MS_BUSQUEDA_ENTERA, inicio + msIA - Date.now() - MS_MINIMO_AMPLIAR));
+    if (hallados?.length) primero = await intentoPlan(peticion, { ...opciones, inicio, busqueda });
+  }
   if (primero.exito || !primero.vacio || inicio + msIA - Date.now() < MS_MINIMO_AMPLIAR) return primero;
   if (!(await dentroDelTopeDiario('plan-ampliado', Number(process.env.PLANES_AMPLIADOS_MAX_DIA ?? 5)))) return primero;
   const amplio = await intentoPlan({ ...peticion, radio: Math.max(Number(peticion.radio) || 0, RADIO_PROVINCIA) }, { ...opciones, inicio, ampliado: true }).catch((e) => {
@@ -353,7 +388,7 @@ async function montarEnZona(peticion, opciones, inicio, msIA) {
   return { ...amplio, ampliado: true, aviso: avisoCercano({ ...peticion, plan: amplio.plan }) };
 }
 
-async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = Date.now(), msIA = 55000, msTotal = 58000, ampliado = false, sinIA = false } = {}) {
+async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = Date.now(), msIA = 55000, msTotal = 58000, ampliado = false, sinIA = false, busqueda = {} } = {}) {
   const { fecha, apetece, presupuestoMin, presupuestoMax, radio, lat, lon } = peticion;
   // «4 bares» = 4 bares; «qué hay hoy» = la agenda del día. Se lee sin IA (lib/intencion.js)
   const pedido = paradasPedidas(apetece);
@@ -367,13 +402,24 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
   // En paralelo con el tiempo: 1) la agenda guardada de ese día, 2) un barrido a medida de ESTA petición
   // (eventos, mercadillos, ferias, exposiciones, pueblos cercanos...), 3) lo que la comunidad ha valorado en la zona
   // y 4) en modo ahorro, los locales reales ya comprobados del radio. Si algo falla, el plan sale igual.
+  if (!busqueda.promesa && !(sinIA || ampliado || soloComerYBeber(apetece))) {
+    busqueda.promesa = enSegundoPlano(() => barridoAMedida({ fecha, apetece, zona: nombreZona, radio, lat, lon }), 'barrido a medida');
+  }
+  const agendaGuardada = sinRomper(eventosDelDia(fecha, { lat, lon, radio }), 'eventos');
+  // Cuánto se espera a la búsqueda: entera si pide un evento que la agenda guardada no trae; si no, lo justo
+  const esperaBusqueda = async () => {
+    const guardados = quitarPasados(((await agendaGuardada) || []).filter((e) => !fueraDeTemporada(e, fecha)), fecha);
+    return conPlazo(busqueda.promesa, hayQueEsperarBusqueda(apetece, guardados) ? MS_BUSQUEDA_ENTERA : msEsperaBusqueda());
+  };
   const [tiempo, eventosDia, eventosAMedida, prefs, sitios] = await Promise.all([
     obtenerPrevisionTiempo(lat, lon, fecha),
-    sinRomper(eventosDelDia(fecha, { lat, lon, radio }), 'eventos'),
-    sinIA || ampliado || soloComerYBeber(apetece) ? null : sinRomper(barridoAMedida({ fecha, apetece, zona: nombreZona, radio, lat, lon }), 'barrido a medida'),
+    agendaGuardada,
+    busqueda.promesa && !sinIA ? esperaBusqueda() : null,
     sinRomper(preferenciasComunidad(lat, lon, radio), 'preferencias'),
     conGoogle && !pedido && !sinIA ? null : sinRomper(sitiosComprobados(lat, lon, radio, sinIA ? 120 : 40, pedido ? tiposIguales(pedido.tipo) : null), 'sitios comprobados'),
   ]);
+  if (busqueda.promesa && eventosAMedida !== undefined) busqueda.llego = true;
+  const busquedaPendiente = Boolean(busqueda.promesa) && !busqueda.llego && !sinIA;
   const previsionTiempo = tiempo?.texto || null; // lo que ve la persona; lo de "día malo" es solo para la IA
 
   // Nada de "Actividades Verano" en noviembre: ni para la IA ni en Más cosas ese día
@@ -518,5 +564,5 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
   const masEseDia = elegirMasEseDia(restoAgenda, agendaPedida ? 20 : 12);
 
   const aviso = avisoSinIA(hechoSinIA ? sinIAFaltan : faltanIA);
-  return { exito: true, plan: rutaFinal, prevision: previsionTiempo, masEseDia, nombreZona, uso, ...(hechoSinIA ? { sinIA: true } : {}), ...(aviso ? { aviso } : {}) };
+  return { exito: true, plan: rutaFinal, prevision: previsionTiempo, masEseDia, nombreZona, uso, ...(hechoSinIA ? { sinIA: true } : {}), ...(busquedaPendiente ? { busquedaPendiente: true } : {}), ...(aviso ? { aviso } : {}) };
 }

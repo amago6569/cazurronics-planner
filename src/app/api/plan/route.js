@@ -91,7 +91,9 @@ export async function POST(request) {
     enSegundoPlano(() => registrar('plan'), 'estadísticas');
 
     const respuesta = { exito: true, plan: rutaFinal, prevision: previsionTiempo, planId: guardado ? planId : null, masEseDia, ...(aviso ? { aviso } : {}) };
-    enSegundoPlano(() => guardarPlanEnCache(peticion, respuesta, { sinIA: Boolean(montado.sinIA) }), 'caché de planes');
+    // Si la búsqueda de eventos del momento no llegó a tiempo, el plan no se guarda en caché: quien repita el pedido
+    // lo recibe ya con lo que esa búsqueda haya encontrado (lib/montarPlan.js)
+    if (!montado.busquedaPendiente) enSegundoPlano(() => guardarPlanEnCache(peticion, respuesta, { sinIA: Boolean(montado.sinIA) }), 'caché de planes');
     return NextResponse.json(respuesta);
   } catch (error) {
     console.error('[plan]', error?.message || error);
