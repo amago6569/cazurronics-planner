@@ -13,11 +13,11 @@ import { extraerJSON, ErrorIA } from './gemini';
 import { llamarIA } from './ia';
 import { enSegundoPlano, sinRomper } from './almacen';
 import { REGLA_DATOS, textoParaPrompt } from './blindaje';
-import { presupuestoAPriceLevel, ajustarAlPresupuesto, obtenerLocalidad, obtenerPrevisionTiempo, enriquecerParada, haversineKm, TIPOS_CON_FICHA_OBLIGATORIA, TIPOS_EVENTO } from './planUtils';
+import { presupuestoAPriceLevel, ajustarAlPresupuesto, obtenerLocalidad, obtenerPrevisionTiempo, enriquecerParada, haversineKm, parsePrecio, TIPOS_CON_FICHA_OBLIGATORIA, TIPOS_EVENTO } from './planUtils';
 import { eventosDelDia, eventosParaPrompt, barridoAMedida, unirEventos } from './eventos';
 import { preferenciasComunidad, sitiosComprobados, sitiosParaPrompt } from './lugares';
 import { deduplicar, esDeVariosDias, fueraDeTemporada, leerHora, mismoEvento, ordenarPorHora } from './agenda';
-import { esDelTipo, filtrarMasEseDia, paradasPedidas, pideAgenda, quitarNoPedidas, tiposIguales } from './intencion';
+import { encajaConLoPedido, esDelTipo, filtrarMasEseDia, paradasPedidas, pideAgenda, quitarNoPedidas, tiposIguales } from './intencion';
 import { seParecen } from './nombres';
 import { AVISO_MAPA, avisoSitio, enProvinciaLeon, sitioFueraEnTexto } from './provincia';
 import { dentroDelTopeDiario } from './freno';
@@ -83,6 +83,24 @@ const sinTildes = (t) => String(t || '').toLowerCase().normalize('NFD').replace(
 export function soloComerYBeber(apetece) {
   const t = sinTildes(apetece);
   return new RegExp(COMER_BEBER.source).test(t) && !OTRA_COSA.test(t.replace(COMER_BEBER, ' '));
+}
+
+// ---------- Lo pedido: ni bares ni restaurantes si no los pidió ----------
+// Medido el 3-12-2026: «¿Qué hay hoy?» salió con un restaurante y «Ir a las fiestas de San Froilán» con un bar. El prompt ya
+// lo prohíbe, pero la IA a veces lo mete. Se quitan sin IA cuando es seguro: pide la agenda, una ruta o un evento con nombre, no dice
+// nada de comer ni de beber, no es un plan abierto y queda al menos otra parada.
+const DE_COMER_O_BEBER = new Set(['bar', 'restaurante', 'cafeteria', 'pub', 'taberna']);
+const TOMAR_ALGO = /\b(?:donde ver|tomar|beber|picar|potear|aperitivo|terraza|terraceo|salir|noche|merend\w*|hambre|gastro\w*)\b/;
+const PLAN_SIN_TEMA = /\b(?:sorprend\w*|pasar el dia|pasar la (?:manana|tarde)|lo que sea|cualquier cosa|un plan|plan completo|de todo)\b/;
+export function quitarLocalesNoPedidos(paradas, apetece) {
+  if (!Array.isArray(paradas) || paradas.length < 2) return paradas || [];
+  const t = sinTildes(apetece);
+  // «Una ruta de senderismo» tampoco pide comer (medido el 3-12-2026: 1 de cada 2 veces salía con restaurante)
+  const pideEvento = pideAgenda(apetece) || new RegExp(PIDE_EVENTO.source).test(t) || /\b(?:rutas?|senderismo|caminata|excursion)\b/.test(t);
+  if (!pideEvento || new RegExp(COMER_BEBER.source).test(t) || TOMAR_ALGO.test(t) || PLAN_SIN_TEMA.test(t)) return paradas;
+  if (paradasPedidas(apetece) || localesPedidos(apetece).length) return paradas;
+  const resto = paradas.filter((p) => !DE_COMER_O_BEBER.has(sinTildes(p?.tipo)));
+  return resto.length ? resto : paradas;
 }
 
 // Lo que dura horas aunque la agenda solo dé la de apertura: «Expojoven 10:00» sigue abierta a las 16:00.
@@ -356,6 +374,71 @@ export async function completarLocalesPedidos(ruta, apetece, pedido, datos, comp
   return faltan;
 }
 
+// ---------- Cercanía: como mucho 15 min andando entre paradas seguidas (R9 de PLANES.md) ----------
+// Medido el 3-12-2026: 3 de 20 planes tenían un tramo de 1,4-1,6 km («Parque navideño» y luego comer a 1,4 km).
+// La IA no mide distancias, así que se arregla después, con la ruta ya ordenada por hora:
+//  1) Un bar, restaurante o cafetería lejos de la parada fija de al lado (un evento, un museo) se cambia por otro
+//     ya comprobado del catálogo, del mismo tipo, a menos de 15 min y abierto a esa hora. No si pidió una cocina
+//     concreta («cocido»): el catálogo no sabe qué se come en cada sitio.
+//  2) Si aun así queda un tramo largo y hay 3 paradas o más, sale la que lo provoca (primero la que menos tiene que
+//     ver con lo pedido). Nunca algo pedido con nombre («cenar y salir de fiesta») ni si pidió un número de sitios.
+// Con más de 12 km de radio es un plan de coche por la provincia y no se toca.
+export const KM_ANDANDO = 1.2;
+const RADIO_MAX_ANDANDO = 12;
+const LOCAL_CAMBIABLE = new Set(['bar', 'restaurante', 'cafeteria']);
+const tipoDe = (p) => sinTildes(p?.tipo);
+const kmEntre = (a, b) => haversineKm(Number(a.lat), Number(a.lon), Number(b.lat), Number(b.lon));
+const tramoLargo = (ruta) => ruta.findIndex((p, i) => i > 0 && !(kmEntre(ruta[i - 1], p) <= KM_ANDANDO));
+export async function acercarParadas(ruta, apetece, { contexto, pedido = null, presupuestoMax = Infinity }, { buscar = sitiosComprobados, enriquecer = enriquecerSeguro } = {}) {
+  if (ruta.length < 2 || !(Number(contexto.radio) <= RADIO_MAX_ANDANDO) || tramoLargo(ruta) < 0) return ruta;
+  const tocadas = new Set();
+  if (!cocinaPedida(apetece)) {
+    for (let i = 0; i < ruta.length && Date.now() < contexto.limite - 6000; i++) {
+      const p = ruta[i];
+      if (!LOCAL_CAMBIABLE.has(tipoDe(p))) continue;
+      const vecinas = [ruta[i - 1], ruta[i + 1]].filter(Boolean);
+      if (vecinas.every((v) => kmEntre(p, v) <= KM_ANDANDO)) continue;
+      const fijas = vecinas.filter((v) => !LOCAL_CAMBIABLE.has(tipoDe(v)));
+      if (!fijas.length) continue; // dos locales lejos entre sí: no se sabe cuál de los dos mover
+      const tipos = tiposIguales(tipoDe(p));
+      const usados = new Set(ruta.map((x) => x.placeId).filter(Boolean));
+      const resto = ruta.reduce((suma, x) => suma + (x === p ? 0 : parsePrecio(x.precio)), 0);
+      const cerca = ((await sinRomper(buscar(Number(fijas[0].lat), Number(fijas[0].lon), 1, 60, tipos), 'sitios cerca')) || [])
+        .filter((s) => tipos.includes(String(s.t || '').toLowerCase())
+          && fijas.every((v) => haversineKm(Number(v.lat), Number(v.lon), s.la, s.lo) <= KM_ANDANDO * 0.9)
+          && !ruta.some((x) => seParecen(x.titulo, s.n) || seParecen(x.nombreGoogle || '', s.n)))
+        .slice(0, 3);
+      for (const s of cerca) {
+        const hecha = await enriquecer({ titulo: s.n, tipo: p.tipo, precio: s.p || p.precio, lat: s.la, lon: s.lo, descripcion: '', hora: p.hora }, { ...contexto, excluir: new Set(usados) });
+        const nueva = hecha?.parada;
+        if (!nueva || !enProvinciaLeon(nueva.lat, nueva.lon) || (nueva.placeId && usados.has(nueva.placeId))) continue;
+        if (!fijas.every((v) => kmEntre(nueva, v) <= KM_ANDANDO)) continue;
+        if (parsePrecio(nueva.precio) > parsePrecio(p.precio) && resto + parsePrecio(nueva.precio) > Number(presupuestoMax) + 0.001) continue;
+        nueva.hora = p.hora;
+        ruta[i] = nueva;
+        tocadas.add(nueva);
+        if (ruta[i + 1]) tocadas.add(ruta[i + 1]);
+        break;
+      }
+    }
+  }
+  if (tramoLargo(ruta) >= 0 && ruta.length >= 3 && !pedido) {
+    const huecos = localesPedidos(apetece);
+    const encaja = (x) => encajaConLoPedido({ titulo: x.titulo, categoria: x.tipo }, apetece);
+    const quitables = ruta
+      .map((x, i) => ({ x, i }))
+      .filter(({ x, i }) => !huecos.some((h) => esDelTipo(x, h.tipo)) && tramoLargo(ruta.filter((_, j) => j !== i)) < 0)
+      .sort((a, b) => Number(encaja(a.x)) - Number(encaja(b.x)) || b.i - a.i);
+    if (quitables.length) {
+      const { i } = quitables[0];
+      ruta.splice(i, 1);
+      if (ruta[i]) tocadas.add(ruta[i]);
+    }
+  }
+  ruta.forEach((x, k) => { if (k > 0 && tocadas.has(x)) x.transporte = andando(ruta[k - 1], x); });
+  return ruta;
+}
+
 // Devuelve { exito: true, plan, prevision, masEseDia, nombreZona, uso, aviso? } o { exito: false, mensaje, vacio? }
 export async function montarPlan(peticionOriginal, opciones = {}) {
   const { inicio = Date.now(), msIA = 55000 } = opciones;
@@ -462,7 +545,7 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
       - Si pide algo CONCRETO sin decir cuántos (por ejemplo "una charla", "un concierto", "dónde ver el partido", "un sitio para comer cocido"), devuelve SOLO eso: normalmente 1 parada, y como mucho 2 o 3 si son opciones del mismo tipo a distintas horas. NO añadas comidas, copas, paseos ni visitas que no ha pedido.
       - Si pide varias cosas (por ejemplo "comer y luego salir de fiesta"), una parada por cada cosa pedida, en ese orden.
       - Solo si pide un plan abierto SIN tema concreto ("un plan", "qué hacer", "sorpréndeme", "pasar el día") monta un plan completo de varias paradas. Si menciona un tema concreto, manda el tema aunque diga "plan" (por ejemplo "un plan con charla" = solo la charla).
-      - Cada parada a su hora natural: comer entre 13:30 y 15:30, cenar entre 20:30 y 22:30, copas y fiesta desde las 23:00, salvo que pida otra hora. "Comer" o "cenar" es un sitio donde se come (restaurante, mesón o bar de comidas): un evento de la agenda no lo sustituye. Deja tiempo real entre paradas (lo que dura cada una más el camino) y un orden que no obligue a ir y volver. En "transporte" pon cómo se llega desde la parada anterior.
+      - Cada parada a su hora natural: comer entre 13:30 y 15:30, cenar entre 20:30 y 22:30, copas y fiesta desde las 23:00, salvo que pida otra hora. "Comer" o "cenar" es un sitio donde se come (restaurante, mesón o bar de comidas): un evento de la agenda no lo sustituye. Deja tiempo real entre paradas (lo que dura cada una más el camino) y un orden que no obligue a ir y volver.${Number(radio) <= RADIO_MAX_ANDANDO ? ' Entre una parada y la siguiente, 15 minutos andando como mucho (1,2 km en línea recta, mira las coordenadas): si un sitio queda más lejos, elige otro del mismo tipo más cerca o déjalo fuera.' : ''} En "transporte" pon cómo se llega desde la parada anterior.
       - LOS PUEBLOS: si la zona es un pueblo o pide algo de un pueblo, propón lo de ese pueblo y su entorno (cuevas, cascadas, miradores, lagos, hoces, museos, castros, ermitas, rutas) con su nombre oficial, antes que irte a la capital o a otro sitio más famoso. Una cueva, cascada, mirador, lago u hoces es tipo "parque". Si no conoces con seguridad ninguno real en ese pueblo, no lo inventes.
       - La alternativa por si cambia el tiempo va dentro de la descripción, nunca como parada extra.
       ${ampliado
@@ -500,8 +583,8 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
     // (ni si pidió locales concretos, «cenar y salir de fiesta»: también se buscan abajo)
     if (rutaBruta.length === 0 && !pedido && !localesPedidos(apetece).length) return { exito: false, vacio: true, uso, mensaje: `No hemos encontrado nada real que encaje con «${String(apetece || 'lo que pides').slice(0, 60)}» ese día 🦁 Prueba con otra fecha o amplía el radio.` };
 
-    const paradasIA = ajustarFiesta(quitarNoPedidas(rutaBruta
-      .filter((p) => p && typeof p === 'object' && typeof p.titulo === 'string' && p.titulo.trim()), apetece), apetece, contexto.fuentes, agendaDelDia)
+    const paradasIA = ajustarFiesta(quitarLocalesNoPedidos(quitarNoPedidas(rutaBruta
+      .filter((p) => p && typeof p === 'object' && typeof p.titulo === 'string' && p.titulo.trim()), apetece), apetece), apetece, contexto.fuentes, agendaDelDia)
       .map((p) => conCoordenadasDeAgenda(p, agendaDelDia));
     const enriquecidas = await Promise.all(paradasIA.map((p) => enriquecerSeguro(p, contexto)));
     // Dos bares que Google lleva al mismo local (pasa con «Bar en Boñar» o con nombres que no conoce) eran antes UNO solo
@@ -554,6 +637,8 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
   const sinRepetir = deduplicar(rutaFinal.map((p) => ({ ...p, categoria: p.tipo })));
   rutaFinal.splice(0, rutaFinal.length, ...sinRepetir.map(({ categoria, ...p }) => p));
   rutaFinal.sort((a, b) => (leerHora(a.hora).min ?? 24 * 60) - (leerHora(b.hora).min ?? 24 * 60));
+  // Paradas seguidas a 15 min andando como mucho (R9): se acerca el local que queda lejos o sale la parada que sobra
+  await acercarParadas(rutaFinal, apetece, { contexto, pedido, presupuestoMax });
 
   // El resto de la agenda de ese día que no ha entrado en el plan ("Más cosas ese día")
   // (sin lo que ya está en la ruta, aunque tenga otro nombre, y ordenado por hora)
