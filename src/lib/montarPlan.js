@@ -528,10 +528,16 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
   const horaEnLeon = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }).format(ahora);
   const bloqueHoy = fecha === hoyEnLeon ? `EL PLAN ES PARA HOY Y SON LAS ${horaEnLeon}: todas las paradas empiezan después de esta hora.` : '';
 
+  // Con 0 € la IA a veces proponía solo cosas de pago y el plan salía vacío («Presupuesto muy bajo»): 2 de 3 veces el 3-12-2026
+  const bloqueGratis = Number(presupuestoMax) <= 0
+    ? 'PRESUPUESTO 0 €: no puede gastar nada. TODAS las paradas tienen que ser gratis de verdad (paseos, parques, miradores, monumentos por fuera, mercadillos, exposiciones y eventos de entrada libre de la agenda) y llevar "precio": "Gratis". Nada de bares, restaurantes ni museos o espectáculos de pago.'
+    : '';
+
   const prompt = `
       Eres Cazurronics Planner. Crea un plan en León (solo León capital y provincia, España).
       DATOS: Zona: ${nombreZona} (Lat ${lat}, Lon ${lon}). Radio: ${radio}km. Presupuesto TOTAL: ${presupuestoMin}€ - ${presupuestoMax}€. Apetece: ${textoParaPrompt(apetece)}. Fecha: ${fecha}.
       ${REGLA_DATOS}
+      ${bloqueGratis}
       ${bloqueHoy}
       ${bloqueTiempo}
       ${bloqueAgenda}
