@@ -111,7 +111,7 @@
     if (conHora.length) {
       conHora.forEach(({ p, h }, k) => {
         const sig = conHora[k + 1], fin = h.fin != null && h.fin > h.min ? h.fin : sig && sig.h.min > h.min ? sig.h.min : h.min + 90;
-        const lugar = C.hay(p.lugar) ? p.lugar : `${p.titulo}, León`;
+        const lugar = C.hay(p.lugar) ? p.lugar : C.hay(p.direccion) ? `${p.titulo}, ${p.direccion}` : `${p.titulo}, León`;
         cita(`${planId || fecha}-${k}`, [`DTSTART:${icsHora(fecha, h.min)}`], [`DTEND:${icsHora(fecha, fin)}`], p.titulo || "Parada del plan", lugar,
           [p.descripcion, C.hay(p.precio) ? `Precio: ${p.precio}` : "", `Tu plan: ${enlace}`].filter(C.hay).join("\n"), true);
       });

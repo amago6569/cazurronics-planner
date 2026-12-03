@@ -1,6 +1,6 @@
 // npm test — Bares de pueblo: si la IA se inventa el nombre, manda la ficha de Google
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { descripcionReal, enriquecerParada } from "../src/lib/planUtils";
+import { descripcionReal, direccionCorta, enriquecerParada } from "../src/lib/planUtils";
 
 const BONAR = { lat: 42.8667, lon: -5.3237 };
 const ficha = (name, extra = {}) => ({
@@ -29,6 +29,15 @@ describe("bares y restaurantes de pueblo", () => {
     expect(parada.descripcion).toContain("Boñar");
     expect(parada.descripcion).toContain("4,4");
     expect(parada.telefono).toBe("987 73 50 00");
+    // 3-12-2026: cada parada lleva la dirección de Google, corta (14 de 20 planes de prueba salían sin «dónde»)
+    expect(parada.direccion).toBe("C. Pío Gullón, 2, Boñar, León");
+  });
+
+  it("la dirección va sin país ni código postal, y sin dato no se inventa", () => {
+    expect(direccionCorta("C. Azabachería, 6, 24003 León, España")).toBe("C. Azabachería, 6, León");
+    expect(direccionCorta("Av. del Castillo, s/n, 24401 Ponferrada, León, Spain")).toBe("Av. del Castillo, s/n, Ponferrada, León");
+    expect(direccionCorta("")).toBeNull();
+    expect(direccionCorta(undefined)).toBeNull();
   });
 
   it("si Google tiene el sitio que nombró la IA, se queda con ese aunque otro tenga mejor nota", async () => {
