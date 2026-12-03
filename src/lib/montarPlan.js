@@ -9,7 +9,8 @@
 //    Después, como siempre, cada parada se comprueba en Google Places (nombre, nota, teléfono, horario).
 // El modo ahorro es el de serie: en la comparación (/panel/comparar) los planes salen igual de bien y así ningún
 // plan paga búsquedas. PLANES_CON_GOOGLE=1 en Vercel vuelve al modo con búsqueda.
-import { llamarGemini, extraerJSON, ErrorIA } from './gemini';
+import { extraerJSON, ErrorIA } from './gemini';
+import { llamarIA } from './ia';
 import { sinRomper } from './almacen';
 import { REGLA_DATOS, textoParaPrompt } from './blindaje';
 import { presupuestoAPriceLevel, ajustarAlPresupuesto, obtenerLocalidad, obtenerPrevisionTiempo, enriquecerParada, haversineKm, TIPOS_CON_FICHA_OBLIGATORIA, TIPOS_EVENTO } from './planUtils';
@@ -443,8 +444,8 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
 
   // Plan B (24-11-2026): sin saldo, sin clave, con el tope de gasto del día o con la IA caída, el plan sale igual sin IA
   const conIA = async () => {
-    // Gemini con plan B: si un modelo está saturado, prueba otro (ver lib/gemini.js)
-    const respuesta = await llamarGemini(prompt, { sistema: REGLA_DATOS, para: 'usuario', tarea: 'planes', temperatura: 0.2, google: conGoogle, json: !conGoogle, msMax: Math.min(50000, inicio + Math.min(msIA, MS_IA_MAX) - Date.now()) });
+    // Gemini (o Claude con Gemini de reserva, lib/ia.js). Si un modelo está saturado, prueba otro (lib/gemini.js)
+    const respuesta = await llamarIA(prompt, { sistema: REGLA_DATOS, para: 'usuario', tarea: 'planes', temperatura: 0.2, google: conGoogle, json: !conGoogle, msMax: Math.min(50000, inicio + Math.min(msIA, MS_IA_MAX) - Date.now()) });
     uso = respuesta.uso;
     const rutaBruta = extraerJSON(respuesta.texto, '[');
     if (!rutaBruta) throw new SyntaxError('La IA no devolvió una lista de paradas');
