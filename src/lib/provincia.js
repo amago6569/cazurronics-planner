@@ -90,8 +90,22 @@ export const esSitioDeFuera = (nombre) => SET_FUERA.has(normalizar(nombre));
 // Se mira el texto y el enlace. Solo aparta lo seguro: si el enlace nombra León, se le da por bueno.
 const OTROS_PAISES = /\.(mx|ar|cl|co|pe|ve|ec|uy|bo|py|do|cr|gt)$/;
 const FUERA_EN_ENLACE = new Set([...FUERA, "merida", "ciudad real", "valdepenas", "mexico", "obregon", "argentina", "colombia", "chile", "peru"].filter((n) => !["porto", "roma", "paris", "granada", "cordoba", "toledo", "avila", "soria", "guadalajara", "francia", "potes", "guardo", "madrid", "barcelona", "sevilla", "bilbao"].includes(n)));
+// Los otros León (3-12-2026: a Alejandro le salió un plan de León, Guanajuato). Hay León en México y en Nicaragua, y un
+// «Centro León» en la República Dominicana. Sus webs nombran «León» en el enlace, así que pasaban por buenas. Se cortan
+// por sus recintos y palabras (allí se dice «estacionamiento») y por las webs de allí que ya se han colado.
+const OTRO_LEON = /\b(?:guanajuato|gto|bajio|nicaragua|republica dominicana|santiago de los caballeros|hispaniola|leon jimenes|centro leon|domo de la feria|feria estatal|sonopic|poliforum|foro paruno|mateo herrera|fray pedro de gante|teatro (?:del )?bicentenario|manuel doblado|forum cultural|museo de las identidades leonesas|zona piel|altacia|velaria|estacionamiento|mxn|pesos)\b/;
+const WEBS_DE_OTRO_LEON = new Set(["planomato.com", "vamos.com", "ferialeon.com", "contrapuntonews.com", "vigilanteinformativo.com"]);
+export function esDeOtroLeon(e) {
+  if (!e) return false;
+  if (OTRO_LEON.test(normalizar(`${e.titulo || ""} . ${e.lugar || ""} . ${e.localidad || ""} . ${e.descripcion || ""}`).replace(/[^a-z0-9ñ ]+/g, " "))) return true;
+  let dominio = "";
+  try { dominio = new URL(e.fuente).hostname.toLowerCase().replace(/^www\./, ""); } catch { return false; }
+  return WEBS_DE_OTRO_LEON.has(dominio) || [...WEBS_DE_OTRO_LEON].some((d) => dominio.endsWith(`.${d}`));
+}
+
 export function eventoDeFuera(e) {
   if (!e) return false;
+  if (esDeOtroLeon(e)) return true;
   if (esSitioDeFuera(e.localidad)) return true;
   if (sitioFueraEnTexto(`${e.titulo || ""} . ${e.lugar || ""}`)) return true;
   let url;

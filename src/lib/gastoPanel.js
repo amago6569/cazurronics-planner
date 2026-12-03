@@ -6,7 +6,7 @@
 // cuánto se queda corto el contador frente a lo que de verdad cobra Google.
 // Todo sale de Redis: leer el panel no gasta nada en Google.
 import { aObjeto, comando, varios } from "./almacen";
-import { CLAVE_LLAMADAS_IA, EUROS_POR_DOLAR, claveDetalleIA, claveErroresIA, funcionDeTarea, hoyEnLeon } from "./estadisticas";
+import { CLAVE_LLAMADAS_IA, EUROS_POR_DOLAR, claveDetalleIA, claveErroresIA, claveGastoClaude, esDeClaude, funcionDeTarea, hoyEnLeon } from "./estadisticas";
 import { ajusteContador, factorDelCuadre, topeDiaEuros } from "./topeGasto";
 import { claveGastoPruebas } from "./modoPruebas";
 
@@ -66,6 +66,14 @@ export function cuadrar({ saldoAIStudio, recargas, cuadreAnterior, porDia, llama
   return { t: ahora, saldoAIStudio: real, saldoCalculado: calculado?.euros ?? null, desviacion, factor: factorNuevo };
 }
 
+// Lo que sale del saldo de AI Studio: todo menos Claude. Nunca por debajo de 0 (un día viejo sin su contador de Claude)
+export function soloGoogle(porDia, claudePorDia, llamadas) {
+  return {
+    porDiaGoogle: Object.fromEntries(Object.entries(porDia).map(([f, m]) => [f, Math.max(0, (Number(m) || 0) - (Number(claudePorDia?.[f]) || 0))])),
+    llamadasGoogle: llamadas.filter((l) => !esDeClaude(l.m)),
+  };
+}
+
 const fechasAtras = (n) => Array.from({ length: n }, (_, i) => hoyEnLeon(-i)).reverse();
 
 async function leerBase() {
@@ -73,6 +81,7 @@ async function leerBase() {
   const res = await varios([
     ...fechas.map((f) => ["GET", `ia:dia:${f}`]),
     ...fechas.map((f) => ["GET", claveGastoPruebas(f)]),
+    ...fechas.map((f) => ["GET", claveGastoClaude(f)]),
     ["LRANGE", CLAVE_LLAMADAS_IA, 0, 999],
     ["LRANGE", CLAVE_RECARGAS, 0, -1],
     ["GET", CLAVE_CUADRE],
@@ -81,10 +90,14 @@ async function leerBase() {
   // Lo que se paga cada día: la web más las pruebas de planes (que tienen su propio tope, pero salen del mismo saldo)
   const pruebasPorDia = Object.fromEntries(fechas.map((f, i) => [f, Number(res[fechas.length + i]) || 0]));
   const porDia = Object.fromEntries(fechas.map((f, i) => [f, (Number(res[i]) || 0) + pruebasPorDia[f]]));
-  const [llamadas, recargas, cuadre, factorGuardado] = res.slice(fechas.length * 2);
+  // Claude se paga con el crédito de Anthropic: cuenta en el gasto del día, pero no baja el saldo de AI Studio
+  const claudePorDia = Object.fromEntries(fechas.map((f, i) => [f, Number(res[fechas.length * 2 + i]) || 0]));
+  const [llamadasCrudas, recargas, cuadre, factorGuardado] = res.slice(fechas.length * 3);
+  const llamadas = (llamadasCrudas || []).map(json).filter((l) => l?.t);
   return {
-    fechas, porDia, pruebasPorDia,
-    llamadas: (llamadas || []).map(json).filter((l) => l?.t),
+    fechas, porDia, pruebasPorDia, claudePorDia,
+    ...soloGoogle(porDia, claudePorDia, llamadas),
+    llamadas,
     recargas: (recargas || []).map(json).filter((r) => r?.t && Number(r.euros) > 0),
     cuadre: json(cuadre),
     ...elegirFactor(factorGuardado),
@@ -97,13 +110,15 @@ const media = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0
 
 export async function leerPanelGasto() {
   const base = await leerBase();
-  const { porDia, pruebasPorDia, llamadas, recargas, cuadre, factor } = base;
+  const { porDia, pruebasPorDia, claudePorDia, porDiaGoogle, llamadasGoogle, llamadas, recargas, cuadre, factor } = base;
   const fechas = base.fechas.slice(-DIAS);
   const dias = fechas.map((f) => ({ fecha: f, euros: redondo(realDe(porDia[f], factor), 3) }));
   const hoy = dias.at(-1)?.euros || 0;
   const completos = dias.slice(0, -1); // sin hoy, que va a medias
   const media7 = media(completos.slice(-7).map((d) => d.euros));
-  const saldo = calcularSaldo({ recargas, cuadre, porDia, llamadas, factor });
+  const saldo = calcularSaldo({ recargas, cuadre, porDia: porDiaGoogle, llamadas: llamadasGoogle, factor });
+  // Claude va sin el factor: ese factor corrige lo que Google cobra de más, y Anthropic factura lo que dice el contador
+  const claudeDe = (lista) => redondo(lista.reduce((s, f) => s + realDe(claudePorDia[f] || 0, 1), 0), 3);
 
   // Detalle por función y modelo, planes y errores
   const fechas7 = fechas.slice(-7);
@@ -153,6 +168,7 @@ export async function leerPanelGasto() {
     factor: { valor: redondo(factor, 2), origen: base.origen },
     saldo: saldo ? { ...saldo, diasQueQuedan: media7 > 0 ? Math.floor(saldo.euros / media7) : null } : null,
     gasto: { hoy: redondo(hoy), ayer: redondo(completos.at(-1)?.euros), d7: redondo(suma(dias.slice(-7), "euros")), d30: redondo(suma(dias, "euros")), media7: redondo(media7, 3), tope: topeDiaEuros(), pruebasHoy: redondo(realDe(pruebasPorDia[hoyEnLeon()] || 0, factor), 3) },
+    claude: { hoy: claudeDe(fechas.slice(-1)), d7: claudeDe(fechas.slice(-7)), d30: claudeDe(fechas) },
     dias,
     porFuncion: ordenar(porFuncion),
     periodoFuncion,
@@ -184,7 +200,7 @@ export async function apuntarCuadre(saldoAIStudio) {
   const real = redondo(Number(String(saldoAIStudio).replace(",", ".")));
   if (!(real >= 0 && real <= 1000)) return { exito: false, mensaje: "Pon el saldo que marca AI Studio, en euros." };
   const base = await leerBase();
-  const cuadre = cuadrar({ saldoAIStudio: real, recargas: base.recargas, cuadreAnterior: base.cuadre, porDia: base.porDia, llamadas: base.llamadas, factor: base.factor });
+  const cuadre = cuadrar({ saldoAIStudio: real, recargas: base.recargas, cuadreAnterior: base.cuadre, porDia: base.porDiaGoogle, llamadas: base.llamadasGoogle, factor: base.factor });
   await varios([
     ["SET", CLAVE_CUADRE, JSON.stringify(cuadre)],
     ["LPUSH", "ia:cuadres", JSON.stringify(cuadre)],

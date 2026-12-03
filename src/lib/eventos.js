@@ -46,6 +46,8 @@ export function deOtraProvincia(e) {
   return enLaLista && !WEB_DE_LEON.test(dominioFuente(e.fuente));
 }
 const deFuera = (e) => eventoDeFuera(e) || deOtraProvincia(e);
+// Va en cada búsqueda: Google mezcla León (España) con León (Guanajuato, México), León (Nicaragua) y el Centro León dominicano
+const SOLO_LEON_DE_ESPANA = "OJO: solo vale León de ESPAÑA (Castilla y León). Hay otra ciudad de León en Guanajuato (México), otra en Nicaragua y un «Centro León» en la República Dominicana: nada de allí. Si la web es de México o de América, o el recinto no existe en León (España), no lo devuelvas.";
 
 function sumarDias(fecha, n) {
   const d = new Date(`${fecha}T12:00:00Z`);
@@ -386,6 +388,7 @@ async function fuenteBusqueda({ tema, pistas, donde, zona, desde, hasta, extra, 
     Haz varias búsquedas distintas (por pueblo, por tipo de plan y por fecha) para no dejarte nada.
     REGLAS: solo eventos con fecha confirmada en una fuente real; no inventes nada; la URL de "fuente" tiene que ser
     la página exacta donde lo has leído. Si un mismo evento sale en varias webs, ponlo UNA sola vez.
+    ${SOLO_LEON_DE_ESPANA}
     Incluye también lo que no es de un solo día: mercados semanales (con diasSemana), exposiciones abiertas, ferias y festivales.
     ${extra || ""}
     ${conocidos.length ? `YA LOS TENEMOS, NO LOS DEVUELVAS (salvo que haya cambiado la fecha o la hora): ${conocidos.join("; ")}.
@@ -1155,7 +1158,7 @@ export async function barridoAMedida({ fecha, apetece, zona, radio, lat, lon }) 
   if (!esFecha(fecha)) return [];
   const clave = `amedida:${fecha}:${huella(`${zona}|${Math.round(Number(radio))}|${apetece}`)}`;
   const enCache = await leerJSON(clave).catch(() => null);
-  if (enCache) return enCache;
+  if (enCache) return enCache.filter((e) => !deFuera(e)); // lo guardado antes de un filtro nuevo también se limpia
 
   const nombreDia = DIAS[diaDeLaSemana(fecha)];
   const donde = `${zona || "León"} (provincia de León, España), en un radio de ${radio} km`;
@@ -1174,6 +1177,7 @@ export async function barridoAMedida({ fecha, apetece, zona, radio, lat, lon }) 
     redes y webs de los organizadores, venta de entradas, turismo, foros y grupos locales${fuentesTema ? `; y sobre todo ${fuentesTema}` : ""}), ${tema}.
     Si el usuario pide algo concreto (una charla, un partido...), busca SOLO eso y no devuelvas otras cosas; si lo que pide es abierto, devuelve variedad.
     REGLAS: solo cosas confirmadas en una fuente real; no inventes nada; incluye la URL exacta donde lo has visto.
+    ${SOLO_LEON_DE_ESPANA}
     Devuelve SOLO un array JSON (máximo 15 elementos) con este formato:
     ${FORMATO_EVENTO}
   `;
@@ -1186,7 +1190,7 @@ export async function barridoAMedida({ fecha, apetece, zona, radio, lat, lon }) 
     const lista = extraerListaJSON(r.value.texto).map((e) => validarEventoIA(e, fecha, fecha)).filter(Boolean);
     return (await verificarFuentes(lista, r.value.dominios, { limite })).buenos;
   }));
-  const encontrados = comprobados.flat().map((e) => ({ ...e, origen: "peticion", verificado: true }));
+  const encontrados = comprobados.flat().filter((e) => !deFuera(e)).map((e) => ({ ...e, origen: "peticion", verificado: true }));
 
   const delDia = fusionarPorDia([encontrados], fecha, fecha)[fecha] || [];
   const cerca = lat != null && lon != null
