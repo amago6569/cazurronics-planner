@@ -30,6 +30,7 @@ Van en `.env.local` en local y en Vercel → Settings → Environment Variables.
 | `ANTHROPIC_API_KEY` | No | Clave de la API de Anthropic (Claude). Sin ella, Claude no se usa nunca. Solo en el servidor. |
 | `IA_PLANES` | No | `claude` = planes y retoques van primero a Claude y Gemini queda de reserva. Vacío = Gemini, como siempre. |
 | `CLAUDE_MODELO_PLANES` | No | Modelo de Claude para los planes. De serie `claude-haiku-5-5` (~0,002 $ por plan). |
+| `PLANES_MS_BUSCAR` | No | Milisegundos que un plan espera a la búsqueda de eventos del momento cuando no le hace falta. De serie `1200`. `28000` = esperarla siempre, como antes del 3-12-2026. |
 | `GOOGLE_MAPS_API_KEY` | Sí | Places, Geocoding y fotos de Google Maps. |
 | `STREET_VIEW_API_KEY` | No | Clave para la vista 360º. **Acaba en el navegador** (va dentro del iframe), así que restríngela por dominio y a Maps Embed en Google Cloud. Si falta, no hay vista 360º: la clave de Maps nunca sale del servidor. |
 | `FOTOS_MAX_DIA` | No | Fotos de pago al día en toda la web (300 de serie; 0 = sin tope). Pasado el tope sale el rosetón. |
