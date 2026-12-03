@@ -515,6 +515,12 @@ const MIRAR_HORARIO = ['bar', 'restaurante', 'discoteca', 'cafeteria', 'cafeter�
 // reales: coordenadas verificadas, teléfono, web, horario, reseñas, foto real y Street View.
 // Devuelve la parada enriquecida, o null si debe descartarse (bar/restaurante/discoteca sin ficha real).
 const TIPOS_DE_COMER = ['restaurant', 'bar', 'cafe', 'food', 'meal_takeaway', 'meal_delivery', 'bakery', 'night_club'];
+// «C. Azabachería, 6, 24003 León, España» → «C. Azabachería, 6, León». Sin país ni código postal: en un móvil cabe en una línea
+export function direccionCorta(direccion) {
+  const t = String(direccion || '').replace(/,?\s*(España|Spain)\s*$/i, '').replace(/\b24\d{3}\s+/g, '').replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
+  return t.length >= 3 ? t.slice(0, 120) : null;
+}
+
 export async function enriquecerParada(paradaOriginal, contexto) {
   const { lat, lon, radio, priceLevelObjetivo, nombreZona, mapsKey, limite, fuentes, fecha = null, excluir = null } = contexto;
   let parada = { ...paradaOriginal };
@@ -622,6 +628,10 @@ export async function enriquecerParada(paradaOriginal, contexto) {
       if (objetivo.place_id) parada.placeId = objetivo.place_id;
       if (objetivo.name) parada.nombreGoogle = objetivo.name; // para comprobar después que es de verdad ese negocio
       if (Array.isArray(objetivo.types)) parada.tiposGoogle = objetivo.types.slice(0, 8); // qué es según Google (bar, restaurante, museo…)
+      // La dirección que da Google en la misma búsqueda (0 € más). Antes ninguna parada la llevaba: 14 de 20 planes de
+      // prueba fallaban la regla «dónde» (3-12-2026). Un evento conserva su «lugar» (su local); la dirección va aparte
+      const direccion = direccionCorta(objetivo.formatted_address);
+      if (direccion) parada.direccion = direccion;
 
       if (typeof objetivo.rating === 'number') {
         parada.resenas = `${objetivo.rating}/5 (${objetivo.user_ratings_total || 0} reseñas)`;

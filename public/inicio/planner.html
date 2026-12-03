@@ -525,7 +525,7 @@ function abrir(i) {
   const fuente = CZ.webSegura(p.fuente); $("hFuente").hidden = !fuente; if (fuente) $("hFuente").href = fuente;
   // Desde la parada anterior, con la misma cuenta que la lista de la ruta; en la primera no hay de dónde venir
   const t = tramoHasta(i), llegar = t ? `${t.min} min ${t.andando ? "andando" : "en coche"} desde la parada ${i} (${CZ.km(t.km)})` : i > 0 && !conSitio(p) ? p.transporte : "";
-  $("hDatos").innerHTML = [["Precio", p.precio], ["Horario", p.horario], ["Cómo llegar", llegar], ["Dónde", p.lugar], ["Reseñas", CZ.hay(p.resenas) ? `★ ${p.resenas}` : ""]]
+  $("hDatos").innerHTML = [["Precio", p.precio], ["Horario", p.horario], ["Cómo llegar", llegar], ["Dónde", [p.lugar, p.direccion].filter(CZ.hay).join(" · ")], ["Reseñas", CZ.hay(p.resenas) ? `★ ${p.resenas}` : ""]]
     .filter(([, v]) => CZ.hay(v)).map(([a, b]) => `<div><dt>${a}</dt><dd>${a === "Horario" ? esc(b).split(/\s*\|\s*/).map((l) => l.charAt(0).toUpperCase() + l.slice(1)).join("<br>") : esc(b)}</dd></div>`).join("");
   const destino = conSitio(p) ? `${+p.lat},${+p.lon}` : `${CZ.hay(p.lugar) ? p.lugar : p.titulo}, León`;
   const web = CZ.hay(p.web) ? CZ.webSegura(p.web) : "", tel = CZ.hay(p.telefono) && String(p.telefono).replace(/\D/g, "").length >= 6;
