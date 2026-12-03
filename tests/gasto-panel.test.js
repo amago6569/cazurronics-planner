@@ -172,3 +172,19 @@ describe("/api/admin/gasto sin clave", () => {
     expect(buena.headers.get("cache-control")).toBe("no-store");
   });
 });
+
+describe("Claude no baja el saldo de AI Studio (se paga con el crédito de Anthropic)", () => {
+  it("se resta del gasto por día y de las llamadas sueltas; nunca por debajo de 0", async () => {
+    const { soloGoogle } = await import("../src/lib/gastoPanel");
+    const llamadas = [{ t: 1, m: "claude-haiku-5-5", u: 400 }, { t: 2, m: "gemini-2.5-flash", u: 600 }];
+    const r = soloGoogle({ "2026-12-10": 1000, "2026-12-11": 100 }, { "2026-12-10": 400, "2026-12-11": 500 }, llamadas);
+    expect(r.porDiaGoogle).toEqual({ "2026-12-10": 600, "2026-12-11": 0 });
+    expect(r.llamadasGoogle.map((l) => l.m)).toEqual(["gemini-2.5-flash"]);
+  });
+  it("una llamada de Claude se apunta también en su contador del día", async () => {
+    const { claveGastoClaude, esDeClaude } = await import("../src/lib/estadisticas");
+    expect(esDeClaude("claude-haiku-5-5")).toBe(true);
+    expect(esDeClaude("gemini-2.5-flash")).toBe(false);
+    expect(claveGastoClaude("2026-12-10")).toBe("ia:claude:dia:2026-12-10");
+  });
+});

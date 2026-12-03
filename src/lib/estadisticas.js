@@ -78,6 +78,10 @@ export function funcionDeTarea(tarea) {
 // Las últimas llamadas a la IA, una por línea (las 1.000 más recientes), y el detalle de cada día por función y modelo
 export const CLAVE_LLAMADAS_IA = "ia:llamadas";
 export const claveDetalleIA = (dia) => `ia:detalle:${dia}`;
+// Lo que se gasta en Claude cada día (microdólares). Sale del crédito de Anthropic, no del saldo de AI Studio:
+// cuenta para el tope del día como todo lo demás, pero el panel lo resta al calcular el saldo de Google.
+export const claveGastoClaude = (dia) => `ia:claude:dia:${dia}`;
+export const esDeClaude = (modelo) => /^claude/i.test(String(modelo || ""));
 export const claveErroresIA = (dia) => `ia:errores:${dia}`;
 
 // Un error de Google al llamar a la IA (402 sin saldo, 429 saturado, 5xx caído…), por día, para el panel de gasto
@@ -109,6 +113,7 @@ export async function registrarGastoIA(tarea, uso, { prueba = false } = {}) {
     // El total del día, para el tope, la tarjeta de gasto de la oficina y el aviso de 1 € al día (las pruebas, aparte)
     ["INCRBY", diaGasto, micro],
     ["EXPIRE", diaGasto, 40 * 24 * 3600],
+    ...(esDeClaude(uso?.modelo) ? [["INCRBY", claveGastoClaude(hoyEnLeon()), micro], ["EXPIRE", claveGastoClaude(hoyEnLeon()), 40 * 24 * 3600]] : []),
     // Panel de gasto: la llamada suelta y el día por función y modelo
     ["LPUSH", CLAVE_LLAMADAS_IA, JSON.stringify({ t: Date.now(), f: funcionDeTarea(t), k: t, m: String(uso?.modelo || "?").slice(0, 40), e: Math.round(Number(uso?.entrada) || 0), s: Math.round(Number(uso?.salida) || 0), h: Math.round(Number(uso?.herramienta) || 0), b: Math.round(Number(uso?.consultas) || 0), u: micro })],
     ["LTRIM", CLAVE_LLAMADAS_IA, 0, 999],

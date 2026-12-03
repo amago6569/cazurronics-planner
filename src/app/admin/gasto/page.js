@@ -223,7 +223,7 @@ export default function Gasto() {
   const acceso = useClave(cargar);
   if (!acceso.lista || !datos) return <Entrada acceso={acceso} />;
 
-  const { saldo, gasto, factor, dias, porFuncion, periodoFuncion, porModelo, planes, llamadas, errores, recargas, cuadre } = datos;
+  const { saldo, gasto, claude, factor, dias, porFuncion, periodoFuncion, porModelo, planes, llamadas, errores, recargas, cuadre } = datos;
   const recargar = () => cargar(acceso.clave);
   return (
     <Marco>
@@ -239,6 +239,7 @@ export default function Gasto() {
             <span><b>{eur(gasto.d30)}</b><em>30 días</em></span>
           </div>
           <Grafica dias={dias} tope={gasto.tope} />
+          {claude?.d30 > 0 && <p className="pn-apunte mt-2 tabular-nums">De eso, {eur(claude.hoy, 3)} hoy y {eur(claude.d30)} en 30 días son de Claude: salen del crédito de Anthropic, no del saldo de arriba. Cuentan igual para el tope del día.</p>}
         </section>
 
         <section className="pn-bloque">

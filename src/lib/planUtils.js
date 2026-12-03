@@ -8,6 +8,7 @@ import { rutaConocida } from './rutas';
 import { blindarParada } from './blindaje';
 import { registrar } from './estadisticas';
 import { contarGoogle } from './contadorGoogle';
+import { webDeAqui } from './fiables';
 
 // Tiempo máximo de cada servicio externo. Si uno se cuelga, esa parte se salta (sin foto, sin Street View...)
 // en vez de agotar el minuto que da Vercel y dejar a la persona sin plan.
@@ -703,6 +704,9 @@ export async function enriquecerParada(paradaOriginal, contexto) {
     const fiables = parada.coordsFiables && Number.isFinite(la) && Number.isFinite(lo) && haversineKm(lat, lon, la, lo) <= Number(radio) * 1.1;
     parada.lat = fiables ? la : lat;
     parada.lon = fiables ? lo : lon;
+    // 3-12-2026: un evento de León (Guanajuato) entró en un plan. Si Google no encuentra su recinto en la zona y la web
+    // que lo anuncia no es oficial ni de León, no hay forma de saber que es de aquí: no entra en el plan
+    if (!fiables && googleRespondio && deLaAgenda && esDeAgendaTipo && lugarReal && !webDeAqui(fuenteParada)) return { parada: null, problemaConfigPlaces };
     if (!fiables) parada.sinUbicar = true;
     ubicacionResuelta = true;
   }

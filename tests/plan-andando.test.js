@@ -1,7 +1,7 @@
 // npm test — R9 de PLANES.md: como mucho 15 min andando (1,2 km) entre paradas seguidas. Medida del 3-12-2026: 3 de 20
 // planes tenían un tramo de 1,4-1,6 km («Parque navideño» en la Plaza de Toros y luego comer a 1,4 km).
 import { describe, expect, it, vi } from "vitest";
-import { acercarParadas, KM_ANDANDO } from "../src/lib/montarPlan";
+import { acercarParadas, KM_ANDANDO, quitarSitioDeSuEvento } from "../src/lib/montarPlan";
 import { haversineKm } from "../src/lib/planUtils";
 
 // Sitios reales de León, por coordenadas
@@ -84,5 +84,25 @@ describe("acercarParadas", () => {
     const coche = [...tres];
     await acercarParadas(coche, "pasar el día", { contexto: { ...contexto(), radio: 20 } }, { buscar, enriquecer });
     expect(coche).toHaveLength(3);
+  });
+  it("si quitar una no basta, se queda el tramo más largo que se anda entero", async () => {
+    const ruta = [
+      { titulo: "Catedral de León", tipo: "monumento", hora: "10:00", ...HUMEDO },
+      { titulo: "MUSAC", tipo: "museo", hora: "17:00", ...MUSAC },
+      { titulo: "Taller en el MUSAC", tipo: "evento", hora: "18:00", ...MUSAC },
+    ];
+    await acercarParadas(ruta, "Algo que hacer sin gastar nada", { contexto: contexto() }, { buscar, enriquecer });
+    expect(ruta.map((p) => p.titulo)).toEqual(["MUSAC", "Taller en el MUSAC"]);
+  });
+});
+
+describe("quitarSitioDeSuEvento", () => {
+  it("el museo y su exposición del día: se queda la exposición; dos eventos en el mismo recinto, los dos", () => {
+    const museo = { titulo: "MUSAC", tipo: "museo", placeId: "m" };
+    const expo = { titulo: "¿No hay nada como el hogar?", tipo: "exposicion", placeId: "m", fuente: "https://musac.es/x" };
+    const otra = { titulo: "Concierto en el MUSAC", tipo: "concierto", placeId: "m", fuente: "https://musac.es/y" };
+    expect(quitarSitioDeSuEvento([museo, expo]).map((p) => p.titulo)).toEqual(["¿No hay nada como el hogar?"]);
+    expect(quitarSitioDeSuEvento([expo, otra])).toHaveLength(2);
+    expect(quitarSitioDeSuEvento([museo, { titulo: "Bar", tipo: "bar", placeId: "b" }])).toHaveLength(2);
   });
 });

@@ -25,6 +25,15 @@ export function esOficial(url) {
   return false;
 }
 
+// ¿La web que anuncia un evento es de aquí? Oficial, española (.es/.gal/.eus/.cat) o con León o una comarca en el dominio.
+// Sirve para no fiarse de un evento sin recinto encontrado que viene de una web de fuera (León hay también en México).
+const DOMINIO_DE_LEON = /leon|bierzo|astorga|ponferrada|baneza|sahagun|laciana|maragat|cistierna|bembibre|villablino|coyanza|paramo|lanuevacronica/;
+export function webDeAqui(url) {
+  const d = dominioDe(url);
+  if (!d || d === "ferialeon.com") return false;
+  return esOficial(url) || /\.(es|gal|eus|cat)$/.test(d) || DOMINIO_DE_LEON.test(d);
+}
+
 // Enlaces que no son una fuente: una búsqueda de Google o de Bing, un mapa o un acortador. La IA los pone cuando no
 // encuentra la página del evento. Una búsqueda siempre «existe» y repite el nombre, el pueblo y la fecha que se le
 // pidieron, así que pasaba por comprobada: el 24-11-2026, 87 de los 471 planes de la agenda tenían una de estas.

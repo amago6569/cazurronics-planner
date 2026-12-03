@@ -374,6 +374,15 @@ export async function completarLocalesPedidos(ruta, apetece, pedido, datos, comp
   return faltan;
 }
 
+// El MUSAC y la exposición del MUSAC son el mismo sitio dos veces (R3; medido el 3-12-2026). Si un evento de la agenda y un
+// sitio comparten ficha de Google, se queda el evento, que es lo concreto de ese día. Dos eventos en el mismo recinto se quedan.
+export function quitarSitioDeSuEvento(ruta) {
+  const conEvento = new Set(ruta.filter((p) => p.placeId && p.fuente).map((p) => p.placeId));
+  const sobran = ruta.filter((p) => p.placeId && !p.fuente && conEvento.has(p.placeId));
+  if (sobran.length && sobran.length < ruta.length) ruta.splice(0, ruta.length, ...ruta.filter((p) => !sobran.includes(p)));
+  return ruta;
+}
+
 // ---------- Cercanía: como mucho 15 min andando entre paradas seguidas (R9 de PLANES.md) ----------
 // Medido el 3-12-2026: 3 de 20 planes tenían un tramo de 1,4-1,6 km («Parque navideño» y luego comer a 1,4 km).
 // La IA no mide distancias, así que se arregla después, con la ruta ya ordenada por hora:
@@ -433,6 +442,16 @@ export async function acercarParadas(ruta, apetece, { contexto, pedido = null, p
       const { i } = quitables[0];
       ruta.splice(i, 1);
       if (ruta[i]) tocadas.add(ruta[i]);
+    } else {
+      // Quitar una no basta (Catedral a las 10:00 y dos cosas en el MUSAC por la tarde): se queda el tramo más largo que
+      // se anda entero, si tiene 2 paradas o más y no deja fuera nada pedido con nombre
+      const tramos = [];
+      for (let i = 0, desde = 0; i <= ruta.length; i++) {
+        if (i === ruta.length || (i > 0 && !(kmEntre(ruta[i - 1], ruta[i]) <= KM_ANDANDO))) { tramos.push([desde, i]); desde = i; }
+      }
+      const [desde, hasta] = tramos.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]) || a[0] - b[0])[0];
+      const fuera = ruta.filter((_, i) => i < desde || i >= hasta);
+      if (hasta - desde >= 2 && !fuera.some((x) => huecos.some((h) => esDelTipo(x, h.tipo)))) ruta.splice(0, ruta.length, ...ruta.slice(desde, hasta));
     }
   }
   ruta.forEach((x, k) => { if (k > 0 && tocadas.has(x)) x.transporte = andando(ruta[k - 1], x); });
@@ -642,6 +661,7 @@ async function intentoPlan(peticion, { conGoogle = planesConGoogle(), inicio = D
   // Paradas en orden cronológico y sin repetir el mismo sitio con otro nombre
   const sinRepetir = deduplicar(rutaFinal.map((p) => ({ ...p, categoria: p.tipo })));
   rutaFinal.splice(0, rutaFinal.length, ...sinRepetir.map(({ categoria, ...p }) => p));
+  quitarSitioDeSuEvento(rutaFinal);
   rutaFinal.sort((a, b) => (leerHora(a.hora).min ?? 24 * 60) - (leerHora(b.hora).min ?? 24 * 60));
   // Paradas seguidas a 15 min andando como mucho (R9): se acerca el local que queda lejos o sale la parada que sobra
   await acercarParadas(rutaFinal, apetece, { contexto, pedido, presupuestoMax });
