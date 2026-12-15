@@ -28,6 +28,15 @@ const esfuerzo = () => {
   const e = String(process.env.CLAUDE_ESFUERZO || "low").trim().toLowerCase();
   return ESFUERZOS.includes(e) ? e : "low";
 };
+// Pensar antes de contestar triplicaba la salida y el tiempo (medido el 15-12-2026: Haiku 11,4 s de media frente a 3,8 s
+// de Gemini). Elegir entre sitios ya comprobados no lo necesita, así que de serie va apagado donde el modelo lo permite:
+// Haiku 5.5 admite «disabled» y Sonnet 5.5 «between_tools»; Opus y Fable piensan siempre. CLAUDE_PENSAR=1 lo vuelve a encender.
+export function pensamientoClaude(modelo) {
+  if (/^(1|si|sí|true)$/i.test(String(process.env.CLAUDE_PENSAR || "").trim())) return null;
+  if (/^claude-haiku-5-5/.test(modelo)) return { type: "disabled" };
+  if (/^claude-sonnet-5-5/.test(modelo)) return { type: "between_tools" };
+  return null;
+}
 const MAX_SALIDA = 12000; // el plan (~2.500 tokens) más lo que piense; si se corta, el JSON sale a medias y el plan va sin IA
 
 export const hayClaveClaude = () => Boolean(String(process.env.ANTHROPIC_API_KEY || "").trim());
@@ -55,6 +64,7 @@ export async function llamarClaude(prompt, { para = "usuario", tarea = para, msM
     console.error("[claude]", texto);
     return Object.assign(new ErrorIA(`Claude ${estado}`, estado), { fallos: [texto] });
   };
+  const pensar = pensamientoClaude(modelo);
   let respuesta;
   try {
     // Sin reintentos del SDK: el minuto de Vercel no da para repetir, y detrás está Gemini (lib/ia.js)
@@ -63,6 +73,7 @@ export async function llamarClaude(prompt, { para = "usuario", tarea = para, msM
       model: modelo,
       max_tokens: maxSalida || MAX_SALIDA,
       ...(sistema ? { system: sistema } : {}),
+      ...(pensar ? { thinking: pensar } : {}),
       output_config: { effort: esfuerzo() },
       messages: [{ role: "user", content: prompt }],
     });

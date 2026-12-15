@@ -56,10 +56,20 @@ describe("llamarIA", () => {
     const c = llamadas[0].cuerpo;
     expect(c).toMatchObject({ model: "claude-haiku-5-5", system: "regla", output_config: { effort: "low" }, messages: [{ role: "user", content: "hola" }] });
     expect(c.temperature).toBeUndefined();
-    expect(c.thinking).toBeUndefined();
+    expect(c.thinking).toEqual({ type: "disabled" }); // sin pensar: tarda un tercio
     expect(r.texto).toBe('[{"titulo":"Bar"}]');
     expect(r.uso).toMatchObject({ modelo: "claude-haiku-5-5", entrada: 7000, salida: 3000, consultas: 0 });
     expect(r.uso.dolares).toBeCloseTo((7000 * 0.1 + 3000 * 0.5) / 1e6, 5);
+  });
+
+  it("pensar: apagado en Haiku y Sonnet, tal cual en Opus y Fable, y CLAUDE_PENSAR=1 lo enciende", async () => {
+    const { pensamientoClaude } = await import("../src/lib/claude");
+    expect(pensamientoClaude("claude-haiku-5-5")).toEqual({ type: "disabled" });
+    expect(pensamientoClaude("claude-sonnet-5-5")).toEqual({ type: "between_tools" });
+    expect(pensamientoClaude("claude-opus-5-5")).toBeNull();
+    expect(pensamientoClaude("claude-fable-5-2")).toBeNull();
+    vi.stubEnv("CLAUDE_PENSAR", "1");
+    expect(pensamientoClaude("claude-haiku-5-5")).toBeNull();
   });
 
   it("IA_PLANES=claude sin clave no llama a Claude", async () => {
