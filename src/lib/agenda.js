@@ -58,30 +58,53 @@ function mismoLugar(a, b) {
   return corto.every((p) => largo.has(p));
 }
 
+// Lo que mismoEvento necesita saber de cada evento (palabras del título, pueblo, zona, tipo, hora...) se calcula UNA vez
+// por evento y se guarda aquí. Antes se recalculaba en cada comparación, y una agenda de 21 días son cientos de miles:
+// era lo que más procesador gastaba de toda la web (scripts/medir-cpu.mjs lo mide). El resultado es exactamente el mismo.
+// Si alguien cambia el evento después (título, sitio, hora...), la ficha se rehace sola.
+const FICHAS = new WeakMap();
+function fichaDe(e) {
+  let f = FICHAS.get(e);
+  if (f && f.titulo === e.titulo && f.localidad === e.localidad && f.lugar === e.lugar && f.categoria === e.categoria
+    && f.hora === e.hora && f.lat === e.lat && f.lon === e.lon && f.zonaBusqueda === e.zonaBusqueda) return f;
+  const pal = new Set(palabras(e.titulo));
+  f = {
+    titulo: e.titulo, localidad: e.localidad, lugar: e.lugar, categoria: e.categoria, hora: e.hora, lat: e.lat, lon: e.lon, zonaBusqueda: e.zonaBusqueda,
+    loc: normalizar(e.localidad).trim(), conSitio: Boolean(e.localidad) || e.lat != null,
+    pal, lista: [...pal], propias: [...pal].filter((p) => !GENERICAS.has(p)),
+    get zona() { const v = zonaDe(e); Object.defineProperty(this, "zona", { value: v }); return v; },
+    get familia() { const v = familia(e); Object.defineProperty(this, "familia", { value: v }); return v; },
+    get min() { const v = leerHora(e.hora).min; Object.defineProperty(this, "min", { value: v }); return v; },
+  };
+  if (e && typeof e === "object") FICHAS.set(e, f);
+  return f;
+}
+
 // ¿Son el mismo evento? (se compara dentro del mismo día)
 export function mismoEvento(a, b) {
   if (!a || !b) return false;
+  const A = fichaDe(a), B = fichaDe(b);
   // El "mercado semanal" de Astorga no es el de La Bañeza: si los dos dicen dónde son y es en zonas distintas, son distintos.
   // Con el mismo pueblo escrito no se mira la zona: un pueblo que no está en la lista toma la zona de la búsqueda que lo
   // trajo, y las «Fiestas de Santa Bárbara» de Matarrosa del Sil salían dos veces (una del Bierzo y otra de Laciana)
-  const la = normalizar(a.localidad).trim(), lb = normalizar(b.localidad).trim();
-  const conSitio = (e) => Boolean(e.localidad) || e.lat != null;
-  if (!(la && la === lb) && conSitio(a) && conSitio(b) && zonaDe(a) !== zonaDe(b)) return false;
+  const la = A.loc, lb = B.loc;
+  if (!(la && la === lb) && A.conSitio && B.conSitio && A.zona !== B.zona) return false;
   if (la && lb && !la.includes(lb) && !lb.includes(la)) return false; // pueblos distintos
 
-  const pa = new Set(palabras(a.titulo)), pb = new Set(palabras(b.titulo));
+  const pa = A.pal, pb = B.pal;
   if (!pa.size || !pb.size) return false;
   // Mismo nombre en el mismo sitio: el mismo evento, aunque cada búsqueda le haya puesto otra categoría
   // («Pabellón Retro de León» salía 3 veces en la agenda: como exposición, como feria y como otro)
-  if (pa.size === pb.size && [...pa].every((p) => pb.has(p))) return true;
-  const fa = familia(a), fb = familia(b);
+  if (pa.size === pb.size && A.lista.every((p) => pb.has(p))) return true;
+  const fa = A.familia, fb = B.familia;
   if (fa && fb && fa !== fb) return false;
-  const comunes = [...pa].filter((p) => pb.has(p)).length;
-  const jaccard = comunes / new Set([...pa, ...pb]).size;
+  let comunes = 0;
+  for (const p of A.lista) if (pb.has(p)) comunes++;
+  const jaccard = comunes / (pa.size + pb.size - comunes);
   if (jaccard >= 0.6) return true;
 
   // Lo distintivo de uno está contenido en el otro ("Vidrieras del Mundo" ⊂ "Exposición Vidrieras del Mundo en el Conde Luna")
-  const na = [...pa].filter((p) => !GENERICAS.has(p)), nb = [...pb].filter((p) => !GENERICAS.has(p));
+  const na = A.propias, nb = B.propias;
   // Lo distintivo de los dos nombres es exactamente lo mismo ("Catedral de León" = "Catedral de León (visita)")
   if (na.length && na.length === nb.length && na.every((p) => nb.includes(p))) return true;
   const [corto, largo] = na.length <= nb.length ? [na, new Set(nb)] : [nb, new Set(na)];
@@ -90,7 +113,7 @@ export function mismoEvento(a, b) {
   if (corto.length === 1 && corto[0].length >= 5 && largo.has(corto[0]) && fa && fa === fb) return true;
 
   // Mismo sitio y misma hora de inicio
-  const ha = leerHora(a.hora).min, hb = leerHora(b.hora).min;
+  const ha = A.min, hb = B.min;
   if (ha != null && ha === hb && mismoLugar(a, b)) return true;
 
   return false;

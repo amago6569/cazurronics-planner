@@ -19,6 +19,9 @@ const CSP = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Solo para el servidor propio (Docker, ver DESPLIEGUE-PROPIO.md): empaqueta la web con lo justo para arrancar con node.
+  // En Vercel esta variable no existe y todo sigue como siempre.
+  ...(process.env.SALIDA_PROPIA === "1" ? { output: "standalone" } : {}),
   reactStrictMode: false, // Apagamos el renderizado doble que marea al mapa
   poweredByHeader: false, // No anunciamos con qué está hecha la web
 
