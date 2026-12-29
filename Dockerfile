@@ -1,4 +1,4 @@
-# Cazurronics Planner en servidor propio (ver DESPLIEGUE-PROPIO.md). No lo usa Vercel.
+# Cazurronics Planner en contenedor, para un host gestionado que no sea Vercel (ver HOSTS-GESTIONADOS.md). Vercel no lo usa.
 FROM node:24-alpine AS dependencias
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -21,8 +21,6 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=compilar --chown=node:node /app/.next/standalone ./
 COPY --from=compilar --chown=node:node /app/.next/static ./.next/static
 COPY --from=compilar --chown=node:node /app/public ./public
-COPY --from=compilar --chown=node:node /app/vercel.json /app/scripts/cron-propio.mjs ./cron/
 USER node
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -qO- http://127.0.0.1:3000/robots.txt >/dev/null || exit 1
 CMD ["node", "server.js"]
