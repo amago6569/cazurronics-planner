@@ -1,0 +1,2 @@
+# Los scripts de bash tienen que conservar el salto de línea de Linux, también en Windows
+*.sh text eol=lf
