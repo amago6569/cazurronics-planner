@@ -70,3 +70,21 @@ Hoy: DNS en Strato (`docks11.rzone.de`, `shades13.rzone.de`); `www.cazurronics.e
 - Vercel guardaba 30 días las fotos de `/api/foto` en su red. En otro host hay que comprobar que su caché respeta `s-maxage`; si no, cada foto vuelve a pedirse a Google (tope `FOTOS_MAX_DIA`).
 - El vídeo de la portada pesa: en hosts que cobran el tráfico es lo primero que hay que vigilar.
 - El bot de Telegram llama a `https://www.cazurronics.es/api/telegram`; manteniendo el dominio no se toca.
+
+## Prueba en Cloud Run (autorizada por Alejandro el 29-12-2026: aislada, sin dominio y sin facturación nueva)
+
+`despliegue/cloud-run-prueba.sh` despliega, comprueba y borra. Necesita `gcloud` con sesión iniciada; lo más limpio es Cloud Shell, la terminal del navegador de Google Cloud, que no instala nada en ningún ordenador.
+
+Qué puede costar, con precios oficiales de hoy:
+
+| Concepto | Gratis al mes (por cuenta de facturación) | Si se pasa | En esta prueba |
+| --- | --- | --- | --- |
+| Cloud Run (peticiones) | 180.000 s de vCPU, 360.000 GiB-s, 2 M de peticiones | 0,000024 $/s de vCPU aprox. en nivel 1 | Unos cientos de segundos: 0 € |
+| Cloud Build (compilar la imagen) | 2.500 minutos | 0,006 $/min | 3–5 min por despliegue: 0 € |
+| Artifact Registry (guardar la imagen) | 0,5 GB | ~0,10 $/GB al mes | Imagen de ~0,2–0,3 GB: 0 € si no se acumulan versiones |
+| Cloud Storage (código subido para compilar) | Solo en regiones de EE. UU. | ~0,02 $/GB al mes | Unos 20 MB: menos de 1 céntimo |
+| Tráfico de salida | — | ~0,12 $/GB | Megas: menos de 1 céntimo |
+
+Lo gratis se comparte con todo lo que cuelgue de la misma cuenta de facturación. Peor caso con los frenos del script (un solo contenedor, sin acceso público, sin crons): céntimos. Sin esos frenos no hay tope: por eso no se abre al público ni se enciende la tarea de crons hasta aprobarlo aparte.
+
+Esta primera prueba va **sin claves ni datos reales**: valida que la imagen compila y arranca en Google y que las páginas responden. La IA, Redis, Supabase y los crons se prueban en un segundo paso, con las claves metidas por Alejandro en Secret Manager (6 versiones de secreto gratis; después 0,06 $ por versión y mes).
